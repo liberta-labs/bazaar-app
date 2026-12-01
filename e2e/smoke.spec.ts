@@ -11,7 +11,7 @@ test("the home page lists the markets", async ({ page }) => {
 });
 
 test("the Markets link lists the markets", async ({ page }) => {
-  await page.goto("./#/leaderboard");
+  await page.goto("./#/proposals");
   await page.locator("header").getByRole("link", { name: "Markets", exact: true }).click();
   await expect(page).toHaveURL(/#\/$/);
   await expectMarketList(page);
@@ -62,15 +62,12 @@ test("the proposals page renders", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 2, name: "Market listings" })).toBeVisible();
 });
 
-test("the leaderboard renders", async ({ page }) => {
+test("the leaderboard is hidden without the wallet that sees it", async ({ page }) => {
+  // Only the wallets in config/leaderboard see its tab and its pages; with no wallet, the page goes to Markets.
   await page.goto("./#/leaderboard");
-  await expect(page.getByRole("heading", { level: 1, name: /Leaderboard/ })).toBeVisible();
-  // It settles on the board (standings, and your progress asking for a wallet), "not ready yet", or the
-  // service's error with a retry.
-  const settled = page
-    .getByRole("heading", { level: 2, name: /Standings/ })
-    .or(page.getByText("The leaderboard isn't ready yet"))
-    .or(page.locator(".lb").getByRole("button", { name: "Try again" }));
-  await expect(settled.first()).toBeVisible({ timeout: DATA_TIMEOUT });
-  await expect(page.getByText("Loading the leaderboard…")).toBeHidden();
+  await expect(page).toHaveURL(/#\/$/);
+  await expectMarketList(page);
+  await expect(page.locator("header").getByRole("link", { name: "Leaderboard", exact: true })).toHaveCount(0);
+  await page.goto("./#/trader/0x0000000000000000000000000000000000000001");
+  await expect(page).toHaveURL(/#\/$/);
 });

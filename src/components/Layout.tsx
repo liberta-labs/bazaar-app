@@ -1,5 +1,6 @@
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
+import { canSeeLeaderboard } from "../config/leaderboard";
 import { ACTIVE } from "../config/networks";
 import { dayChange } from "../lib/board";
 import { price, shortAddr, signedPct } from "../lib/format";
@@ -244,8 +245,10 @@ export function Layout({ children }: { children: ReactNode }) {
   const { theme } = useTheme();
   const trade = useTradeLink();
   const loc = useLocation();
+  const { address } = useWallet();
   const onTrade = loc.pathname.startsWith("/market/");
-  const links = [{ to: trade, label: "Trade", end: false, active: onTrade }, ...LINKS.map((l) => ({ ...l, active: undefined as boolean | undefined }))];
+  const shown = LINKS.filter((l) => l.to !== "/leaderboard" || canSeeLeaderboard(address));
+  const links = [{ to: trade, label: "Trade", end: false, active: onTrade }, ...shown.map((l) => ({ ...l, active: undefined as boolean | undefined }))];
   return (
     <div className="app">
       <header className="header">
