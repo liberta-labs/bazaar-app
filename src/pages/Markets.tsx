@@ -70,7 +70,7 @@ function GettingStarted() {
   ];
   return (
     <section className="hero">
-      <h1>Trade perpetual futures on Arbitrum</h1>
+      <h1>Trade perpetual futures on Bazaar</h1>
       <p className="muted">
         Go <Term t="long">long</Term> or <Term t="short">short</Term> with leverage. Every market has its own <Term t="insurance">insurance fund</Term>,
         which you can also join to earn fees.
