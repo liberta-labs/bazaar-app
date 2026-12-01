@@ -16,7 +16,7 @@ import { amount, dateTime, price, signedUsd, usd } from "../lib/format";
 import { type FundingPayment, fundingPayments, txPairKey } from "../lib/fundingHistory";
 import { mergeByTime } from "../lib/mergePages";
 import { closesWholePosition, orderValue, tifText, triggerCondition } from "../lib/orderText";
-import { type TradeRow, tradeRows } from "../lib/tradeRows";
+import { adlRow, liquidationRow, type TradeKind, type TradeRow, tradeRows } from "../lib/tradeRows";
 import { useRead, useWallet } from "../state/connection";
 import { useLiveAccount, usesMarket } from "../state/data";
 
@@ -36,6 +36,8 @@ const TABS: { id: Tab; label: string }[] = [
 
 const TYPE_TEXT: Record<string, string> = { Market: "Market", Limit: "Limit", StopLimit: "Stop-limit", TakeProfit: "Take-profit", StopLoss: "Stop-loss" };
 const SNAPSHOT_PAGES = 5;
+/** The trade history's role column in a CSV, for rows that are not an order's fill. */
+const ROLE_CSV: Partial<Record<TradeKind, string>> = { liquidation: "liquidated", adl: "auto-deleveraged" };
 
 function useLabels() {
   const { markets: list } = useRead();
@@ -62,6 +64,30 @@ function TradeHistory({ readBz, user }: { readBz: Bazaar; user: Address }) {
   const { historyVersion } = useLiveAccount();
   const { label, time, market, tx } = useCommonColumns();
   const [grouped, setGrouped] = useState(true);
+  // Fills, liquidations and ADL closes, newest first as one list.
+  const load = useMemo(
+    () =>
+      mergeByTime<TradeRow>([
+        async (o) => {
+          const p = await readBz.history.trades({ account: user, ...o });
+          if (!p.items.length) return { items: [], next: p.next };
+          // The position changes of the same transactions: what each fill closed.
+          const from = Math.min(...p.items.map((t) => t.timestamp));
+          const to = Math.max(...p.items.map((t) => t.timestamp)) + 1;
+          const changes = await readBz.history.positionChanges({ account: user, from, to, first: 1000 }).catch(() => ({ items: [] }));
+          return { items: tradeRows(user, p.items, changes.items, grouped), next: p.next };
+        },
+        async (o) => {
+          const p = await readBz.history.liquidations({ account: user, ...o });
+          return { items: p.items.map(liquidationRow), next: p.next };
+        },
+        async (o) => {
+          const p = await readBz.history.adlFills({ account: user, ...o });
+          return { items: p.items.map(adlRow), next: p.next };
+        },
+      ]),
+    [readBz, user, grouped],
+  );
   return (
     <>
       <TableTools>
@@ -70,24 +96,30 @@ function TradeHistory({ readBz, user }: { readBz: Bazaar; user: Address }) {
         </label>
       </TableTools>
       <HistoryList<TradeRow>
-        deps={[readBz, user, grouped]}
+        deps={[load]}
         refreshKey={historyVersion}
         filename="bazaar-trades.csv"
-        load={async (o) => {
-          const p = await readBz.history.trades({ account: user, ...o });
-          if (!p.items.length) return { items: [], next: p.next };
-          // The position changes of the same transactions: what each fill closed.
-          const from = Math.min(...p.items.map((t) => t.timestamp));
-          const to = Math.max(...p.items.map((t) => t.timestamp)) + 1;
-          const changes = await readBz.history.positionChanges({ account: user, from, to, first: 1000 }).catch(() => ({ items: [] }));
-          return { items: tradeRows(user, p.items, changes.items, grouped), next: p.next };
-        }}
-        empty={{ title: "No trades yet", text: "Your fills show here once an order trades." }}
+        load={load}
+        empty={{ title: "No trades yet", text: "Your fills, liquidations and auto-deleveraging show here." }}
         columns={[
           time(),
           market(),
           { header: "Side", csvHeader: "side", cell: (t) => <span className={t.buy ? "up" : "down"}>{t.buy ? "Buy" : "Sell"}</span>, csv: (t) => (t.buy ? "buy" : "sell") },
-          { header: "Role", csvHeader: "role", cell: (t) => (t.maker ? "maker" : "taker"), csv: (t) => (t.maker ? "maker" : "taker") },
+          {
+            header: "Role",
+            csvHeader: "role",
+            cell: (t) =>
+              t.kind === "liquidation" ? (
+                <Term t="liquidation">liquidated</Term>
+              ) : t.kind === "adl" ? (
+                <Term t="adl">auto-deleveraged</Term>
+              ) : t.maker ? (
+                "maker"
+              ) : (
+                "taker"
+              ),
+            csv: (t) => ROLE_CSV[t.kind] ?? (t.maker ? "maker" : "taker"),
+          },
           { header: "Size", csvHeader: "size", num: true, cell: (t) => `${amount(t.size)} ${baseOf(label(t.pair))}`, csv: (t) => formatUnits18(t.size) },
           {
             header: "Price",
@@ -102,12 +134,28 @@ function TradeHistory({ readBz, user }: { readBz: Bazaar; user: Address }) {
             csv: (t) => formatUnits18(t.price),
           },
           { header: "Value", csvHeader: "notional_usd", num: true, cell: (t) => usd(t.notional), csv: (t) => formatUnits18(t.notional) },
-          { header: "Fee", csvHeader: "fee_usd", num: true, cell: (t) => usd(t.fee), csv: (t) => formatUnits18(t.fee) },
+          {
+            header: "Fee",
+            csvHeader: "fee_usd",
+            num: true,
+            cell: (t) => (t.kind === "fill" ? usd(t.fee) : <span className="muted">–</span>),
+            csv: (t) => (t.kind === "fill" ? formatUnits18(t.fee) : ""),
+          },
           {
             header: <Term t="realizedPnl">Closed P&L</Term>,
             csvHeader: "closed_pnl_usd",
             num: true,
-            cell: (t) => (t.closedPnl === null ? <span className="muted small">see grouped</span> : t.closedPnl === 0n ? <span className="muted">–</span> : <Pnl value={t.closedPnl}>{signedUsd(t.closedPnl)}</Pnl>),
+            cell: (t) =>
+              t.closedPnl === null ? (
+                <span className="muted small">see grouped</span>
+              ) : t.closedPnl === 0n && t.kind === "fill" ? (
+                <span className="muted">–</span>
+              ) : (
+                <>
+                  <Pnl value={t.closedPnl}>{signedUsd(t.closedPnl)}</Pnl>
+                  {t.kind !== "fill" && <div className="small muted">{t.kind === "liquidation" ? "collateral lost" : "credited"}</div>}
+                </>
+              ),
             csv: (t) => (t.closedPnl === null ? "" : formatUnits18(t.closedPnl)),
           },
           {

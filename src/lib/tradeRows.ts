@@ -4,12 +4,19 @@
  * changes once per fill, a taker's once per order (its walk is applied at the end), so where a
  * transaction has as many changes as fills they pair one to one, and otherwise the order as a whole
  * carries the total. Grouped, the fills of one order become one row at their average price.
+ *
+ * Liquidations and ADL closes are not fills and record no position change, so their rows come from
+ * their own events: a liquidation's closed P&L is the collateral it took, an ADL close's what it credited.
  */
 import type { history } from "@liberta-labs/bazaar-sdk";
 import type { Address, Hex } from "viem";
 import { txPairKey } from "./fundingHistory";
 
+/** How the row's size traded: an order's fill, a liquidation, or an auto-deleverage. */
+export type TradeKind = "fill" | "liquidation" | "adl";
+
 export interface TradeRow {
+  readonly kind: TradeKind;
   readonly key: string;
   readonly pair: Address;
   readonly timestamp: number;
@@ -44,6 +51,7 @@ export function tradeRows(user: Address, trades: readonly history.Trade[], chang
   const fills: (TradeRow & { tx: string; logIndex: number })[] = trades.map((t) => {
     const maker = t.maker.toLowerCase() === me;
     return {
+      kind: "fill" as const,
       key: t.id,
       tx: txPairKey(t.transactionHash, t.pair),
       logIndex: t.logIndex,
@@ -97,6 +105,7 @@ export function tradeRows(user: Address, trades: readonly history.Trade[], chang
     const last = cs ? [...cs].sort((a, b) => a.logIndex - b.logIndex)[cs.length - 1] : undefined;
     const head = fs[0]!;
     out.push({
+      kind: "fill",
       key: head.key,
       pair: head.pair,
       timestamp: head.timestamp,
@@ -114,4 +123,46 @@ export function tradeRows(user: Address, trades: readonly history.Trade[], chang
     });
   }
   return out.sort((a, b) => b.timestamp - a.timestamp);
+}
+
+/** A liquidation as a trade: the whole position closed at the price it ran at, its collateral lost. */
+export function liquidationRow(l: history.Liquidation): TradeRow {
+  return {
+    kind: "liquidation",
+    key: l.id,
+    pair: l.pair,
+    timestamp: l.timestamp,
+    transactionHash: l.transactionHash,
+    buy: !l.isLong,
+    maker: false,
+    size: l.size,
+    price: l.price,
+    notional: l.notional,
+    fee: 0n,
+    orderId: null,
+    fills: 1,
+    closedPnl: -l.collateralSeized,
+    after: { isLong: l.isLong, size: 0n },
+  };
+}
+
+/** An ADL close as a trade: part or all of the position closed at the settlement price, its credit paid. */
+export function adlRow(a: history.AdlFill): TradeRow {
+  return {
+    kind: "adl",
+    key: a.id,
+    pair: a.pair,
+    timestamp: a.timestamp,
+    transactionHash: a.transactionHash,
+    buy: !a.isLong,
+    maker: false,
+    size: a.closedSize,
+    price: a.settlementPrice,
+    notional: (a.closedSize * a.settlementPrice) / 10n ** 18n,
+    fee: 0n,
+    orderId: null,
+    fills: 1,
+    closedPnl: a.credit,
+    after: null,
+  };
 }
