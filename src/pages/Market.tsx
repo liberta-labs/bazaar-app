@@ -98,7 +98,7 @@ export function MarketPage() {
   const acct = useLiveAccount();
   const [snap, setSnap] = useState<markets.MarketSnapshot | undefined>(undefined);
   const [bookVersion, setBookVersion] = useState(0);
-  const [interval, setInterval_] = useState(900);
+  const [interval, setInterval_] = useState(3600);
   const [prefill, setPrefill] = useState<TicketPrefill | null>(null);
   const [bookTab, setBookTab] = useState<"book" | "trades">("book");
   const [showMine, setShowMine] = useState(() => {
