@@ -181,7 +181,7 @@ export function PriceAge({ publishTime, confidenceOk, venueClosed, stored }: { p
         stale && <span className="accent">price {duration(age)} old</span>
       )}
       {confidenceOk === false && (
-        <Tip text="Pyth's price confidence is wider than the 2% the protocol accepts right now. Trades may be refused until it narrows.">
+        <Tip text="The price feed's confidence is wider than the 2% the protocol accepts right now. Trades may be refused until it narrows.">
           <span className="badge warn">wide confidence</span>
         </Tip>
       )}

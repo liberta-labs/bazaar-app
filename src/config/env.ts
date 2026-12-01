@@ -20,3 +20,12 @@ export const RPC_WS_URLS: readonly string[] | null = (() => {
  */
 export const SUBGRAPH_URL: string | null = import.meta.env.VITE_SUBGRAPH_URL ? trimSlash(import.meta.env.VITE_SUBGRAPH_URL) : null;
 export const REOWN_PROJECT_ID: string = import.meta.env.VITE_REOWN_PROJECT_ID || "";
+/**
+ * A Pyth Pro compatible price service whose key the deployment's verifier trusts in place of Pyth's,
+ * such as the testnet's own price signer, or null where prices come from Pyth itself. A pair can only
+ * ever be priced from the feeds that service serves, so when it is set those are the only feeds a
+ * listing may name, and the pages that say where prices come from name it.
+ */
+export const PRICE_SERVICE_URL: string | null = import.meta.env.VITE_PRICE_SERVICE_URL ? trimSlash(import.meta.env.VITE_PRICE_SERVICE_URL) : null;
+/** Where the deployment's prices come from, as the pages say it. */
+export const PRICE_SOURCE: string = PRICE_SERVICE_URL ? "the testnet's own price signer, which signs Hyperliquid's prices" : "Pyth Pro";

@@ -1,10 +1,12 @@
+import { PRICE_SERVICE_URL, PRICE_SOURCE } from "../config/env";
+
 /** Plain-language explanations of protocol terms, shown as tooltips wherever the term appears. */
 export const GLOSSARY = {
   perp: "A perpetual future: a leveraged bet on a price that never expires. Long profits if it rises, short if it falls.",
   long: "Buying: you profit when the price goes up.",
   short: "Selling: you profit when the price goes down.",
   mark: "The mark price is the market's own fair price, built from recent trades. Funding and some checks use it.",
-  oracle: "The oracle price comes from Pyth, an external price feed. Profit and loss and liquidations are judged at it.",
+  oracle: `The oracle price comes from ${PRICE_SERVICE_URL ? PRICE_SOURCE : "Pyth, an external price feed"}. Profit and loss and liquidations are judged at it.`,
   funding: "An hourly payment between longs and shorts that keeps the price near the oracle. Positive: longs pay shorts.",
   margin: "Collateral that backs your position. More margin means lower leverage and a liquidation price further away.",
   marginRatio: "Your equity over the maintenance margin your position needs. Below 1 it can be liquidated; higher is safer.",

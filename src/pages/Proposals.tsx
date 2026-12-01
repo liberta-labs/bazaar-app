@@ -27,6 +27,7 @@ import { HistoryLag } from "../components/HistoryLag";
 import { Modal } from "../components/Modal";
 import { YourActivity } from "../components/YourActivity";
 import { Empty, Loading, StatusBadge, Term, Tip, TxLink, useAsync } from "../components/ui";
+import { PRICE_SERVICE_URL } from "../config/env";
 import { ACTIVE, addressUrl } from "../config/networks";
 import { explain, isKeeperOnly } from "../lib/errors";
 import { STATUS_TEXT } from "../lib/glossary";
@@ -41,6 +42,8 @@ import {
   feedLabelOf,
   listableOnTestnet,
   listingShortfall,
+  loadPricedFeeds,
+  priceServiceHost,
   registryClient,
   scheduleIs247,
   searchSymbols,
@@ -98,7 +101,13 @@ function useCosted() {
     try {
       c = await build(ctx.walletBz, ctx.address);
     } catch (e) {
-      setNotice(isKeeperOnly(e) ? "A keeper completes this step: it needs Pyth's archived prices, which only a keeper with a Pyth key can fetch." : explain(e));
+      setNotice(
+        isKeeperOnly(e)
+          ? PRICE_SERVICE_URL
+            ? "A keeper completes this step: it needs archived prices from the price service, which a keeper fetches."
+            : "A keeper completes this step: it needs Pyth's archived prices, which only a keeper with a Pyth key can fetch."
+          : explain(e),
+      );
       return;
     }
     if (!c) return;
@@ -243,11 +252,14 @@ function TestnetRulingNote() {
 
 const DOCS = "https://docs.bazaar.finance/protocol";
 
-/** What differs between the kinds of proposal: the bond, the window, what UMA checks, where to read more. */
-const GUIDE: Record<ProposalTab, { bond: string; window: string; checks: string; after: string; docs: string }> = {
+/**
+ * What differs between the kinds of proposal: the bond, the window, what UMA checks, where to read more.
+ * A listing's window is null here: it is read from the factory (useListingWindow).
+ */
+const GUIDE: Record<ProposalTab, { bond: string; window: string | null; checks: string; after: string; docs: string }> = {
   listings: {
     bond: "At least 1,000 USDC, plus an insurance seed of at least 3,000 USDC that becomes the new market's insurance fund (returned if the listing fails).",
-    window: "48 hours.",
+    window: null,
     checks:
       "A live Pyth Pro feed for an eligible asset (a company's shares, an FX rate, a commodity, a cryptocurrency, or an ETF holding a broad stock index), the right trading hours, and a description that names that asset. Wording and price moves are never grounds.",
     after: "The market is deployed with the seed as its insurance fund, and the proposer holds those insurance shares.",
@@ -271,6 +283,18 @@ const GUIDE: Record<ProposalTab, { bond: string; window: string; checks: string;
   },
 };
 
+/**
+ * How long a listing can be disputed, in words ("24 hours"), as the factory reports it: a factory
+ * deployed from an earlier release can differ from the current contracts. Null until read.
+ */
+function useListingWindow(enabled = true): string | null {
+  const { readBz } = useRead();
+  const c = useAsync(async () => (readBz && enabled ? readBz.listings.deploymentConstants() : null), [readBz, enabled]);
+  const s = c.data?.deploymentLiveness;
+  if (s === undefined) return null;
+  return s % 3_600 === 0 && s > 3_600 && s <= 48 * 3_600 ? `${s / 3_600} hours` : uma.durationText(s);
+}
+
 const GUIDE_KEY = "bazaar.proposalsGuide";
 
 /**
@@ -278,6 +302,7 @@ const GUIDE_KEY = "bazaar.proposalsGuide";
  * Folded until opened; once opened it stays open on later visits, until folded again.
  */
 function HowItWorks({ tab }: { tab: ProposalTab }) {
+  const listingWindow = useListingWindow(tab === "listings");
   const [open] = useState(() => {
     try {
       return localStorage.getItem(GUIDE_KEY) === "open";
@@ -321,7 +346,7 @@ function HowItWorks({ tab }: { tab: ProposalTab }) {
         <span>Bond</span>
         <span>{g.bond}</span>
         <span>Dispute window</span>
-        <span>{g.window}</span>
+        <span>{g.window ?? (listingWindow ? `${listingWindow}.` : "UMA's liveness, as the factory sets it.")}</span>
         <span>What's checked</span>
         <span>{g.checks}</span>
         <span>If it passes</span>
@@ -504,23 +529,36 @@ function FeedCard({ s, role }: { s: ProSymbol; role?: string }) {
 
 const TESTNET_ONLY = "Only US stocks and crypto can be listed on testnet for now";
 
+/** Where a deployment has a price service of its own: why only its feeds can be listed. */
+const PRICED_ONLY = "This deployment's prices come from its own price signer, not from Pyth, so only the feeds it signs can be listed.";
+
 /** Pyth Terminal's list of every Pyth Pro feed, by asset class; each feed's page shows its feed ID. */
 const PYTH_FEEDS_URL = "https://app.pyth.com/explore/all";
 
 function ProposeListing({ onClose }: { onClose: () => void }) {
   const costed = useCosted();
   const registry = useAsync(loadRegistry, []);
+  // The feeds the deployment's price service serves, where that is not Pyth itself: the only ones a
+  // market can ever be priced from, so the only ones offered and accepted here.
+  const priced = useAsync(loadPricedFeeds, []);
+  const servedSet = priced.data ?? null;
   const [feed, setFeed] = useState("");
   const [continuous, setContinuous] = useState(true);
   const [total, setTotal] = useState("4000");
   const [desc, setDesc] = useState("");
   const [descTouched, setDescTouched] = useState(false);
-  const lookup = useFeedLookup(feed, registry.data);
+  const found = useFeedLookup(feed, registry.data);
+  const servedRegistry = useMemo(
+    () => (servedSet && registry.data ? registry.data.filter((s) => servedSet.has(s.feedId.toLowerCase())) : null),
+    [servedSet, registry.data],
+  );
+  const lookup: FeedLookup = found.kind === "search" && servedRegistry ? { kind: "search", matches: searchSymbols(servedRegistry, feed.trim()) } : found;
   const resolved = lookup.kind === "raw" || lookup.kind === "composite" ? lookup : null;
   // The wallet's USDC, read again whenever the user comes back to the page (say, from moving USDC in
   // their wallet): the listing pulls the whole amount at once.
   const w = useWallet();
   const { readBz } = useRead();
+  const listingWindow = useListingWindow();
   const [heldN, setHeldN] = useState(0);
   const readHeldAgain = useCallback(() => setHeldN((x) => x + 1), []);
   const usdcHeld = useAsync(async () => (readBz && w.address ? readBz.allowance.usdcBalance(w.address) : null), [readBz, w.address, heldN]);
@@ -550,27 +588,46 @@ function ProposeListing({ onClose }: { onClose: () => void }) {
   const descWarn = !descErr && feeds.length ? descriptionMismatch(desc, feeds) : null;
   const flagWarn = continuousMismatch(continuous, feeds, lookup.kind === "composite");
   const dead = feeds.filter((s) => !feedIsLive(s));
-  // Testnet lists US stocks and crypto only, for now; a composite's FX leg is neither.
-  const unlisted = ACTIVE.testnet ? feeds.filter((s) => !listableOnTestnet(s)) : [];
+  // The factory lists a raw base feed once; a market's first leg is its raw base feed.
+  const { snaps } = useMarketSnapshots();
+  const baseLeg = feeds.length ? feeds[0]!.feedId.toLowerCase() : null;
+  const listedAs = baseLeg ? ([...snaps.values()].find((s) => s.market.legs[0]?.toLowerCase() === baseLeg)?.market ?? null) : null;
+  // With a price service of its own, a feed it does not serve would never price the market.
+  const unpriced = servedSet ? feeds.filter((s) => !servedSet.has(s.feedId.toLowerCase())) : [];
+  const servedUnknown = PRICE_SERVICE_URL !== null && servedSet === null && resolved !== null;
+  // Priced by Pyth, the testnet lists US stocks and crypto only, for now; a composite's FX leg is neither.
+  const unlisted = ACTIVE.testnet && PRICE_SERVICE_URL === null ? feeds.filter((s) => !listableOnTestnet(s)) : [];
   const blocker =
     lookup.kind === "unknown"
       ? "Pyth Pro's registry lists no feed with this ID, and it isn't a composite registered on Bazaar's oracle. A listing of it would be disputed and lose its bond."
       : lookup.kind === "invalid"
         ? lookup.message
-        : unlisted.length
-          ? `${TESTNET_ONLY}, so this ${
-              lookup.kind === "composite"
-                ? `composite can't be proposed: it uses ${unlisted.map((s) => `the ${feedKind(s)} feed ${s.symbol}`).join(" and ")}.`
-                : `${feedKind(unlisted[0]!)} feed (${unlisted[0]!.symbol}) can't be proposed.`
-            }`
-          : null;
+        : listedAs
+          ? `${listedAs.label} is already listed here, and the factory lists a feed only once: trade it on its market instead.`
+          : unpriced.length
+          ? `${PRICED_ONLY} It does not price ${unpriced.map((s) => s.symbol).join(" or ")}, so a market ${
+              lookup.kind === "composite" ? "on this composite" : "on it"
+            } would never get a price.`
+          : servedUnknown
+            ? priced.error
+              ? `Which feeds the price service (${priceServiceHost()}) prices can't be read right now, so this feed can't be checked. Try again shortly.`
+              : "Checking which feeds the price service prices…"
+            : unlisted.length
+              ? `${TESTNET_ONLY}, so this ${
+                  lookup.kind === "composite"
+                    ? `composite can't be proposed: it uses ${unlisted.map((s) => `the ${feedKind(s)} feed ${s.symbol}`).join(" and ")}.`
+                    : `${feedKind(unlisted[0]!)} feed (${unlisted[0]!.symbol}) can't be proposed.`
+                }`
+              : null;
+  const servedLabels = servedRegistry ? servedRegistry.map((s) => feedLabelOf(s.symbol)).join(", ") : null;
 
   return (
     <Modal title="Propose a new market" onClose={onClose} wide>
       <div className="stack">
         <p className="small muted">
           Anyone can list a market. You post a UMA bond (at least 1,000 USDC, returned if nobody disputes successfully) and an insurance seed (at least 3,000 USDC, which becomes the market's
-          insurance fund and your shares). Anyone can dispute within 48 hours, so the feed, the 24/7 flag and the description must match what Pyth publishes.
+          insurance fund and your shares). Anyone can dispute within {listingWindow ?? "UMA's dispute window"}, so the feed, the 24/7 flag and the description must match what Pyth
+          publishes.
         </p>
         <label className="field">
           Asset: search Pyth (e.g. AAPL, gold) or enter a feed ID
@@ -582,14 +639,24 @@ function ProposeListing({ onClose }: { onClose: () => void }) {
             every Pyth feed ↗
           </a>
           , then search for its name or enter its feed ID here.
-          {ACTIVE.testnet && <b> {TESTNET_ONLY}.</b>}
+          {PRICE_SERVICE_URL ? (
+            <b>
+              {" "}
+              Only the feeds this testnet's price signer signs (Hyperliquid prices) can be listed
+              {servedLabels ? `: ${servedLabels}.` : priced.error ? "; that list can't be read right now." : "."}
+            </b>
+          ) : (
+            ACTIVE.testnet && <b> {TESTNET_ONLY}.</b>
+          )}
         </div>
         {registry.error ? <div className="small accent">Pyth's registry can't be read right now, so the feed can't be checked here. The proposal is still checked against it when you review.</div> : null}
         {lookup.kind === "search" &&
           (registry.loading && !registry.data ? (
             <div className="small muted">Reading Pyth's registry…</div>
           ) : lookup.matches.length === 0 ? (
-            <div className="small muted">No Pyth feed matches “{feed.trim()}”.</div>
+            <div className="small muted">
+              {servedRegistry ? `No feed this testnet's price signer signs matches “${feed.trim()}”.` : `No Pyth feed matches “${feed.trim()}”.`}
+            </div>
           ) : (
             <div className="table-wrap" style={{ maxHeight: 240, overflowY: "auto" }}>
               <table>
@@ -710,6 +777,7 @@ const LISTING_STATUS: Record<listings.DeploymentStatus, string> = {
 
 function Listings() {
   const { readBz } = useRead();
+  const listingWindow = useListingWindow();
   const w = useWallet();
   const costed = useCosted();
   const early = useCanSettleEarly();
@@ -751,7 +819,7 @@ function Listings() {
         {open.loading && !open.data ? (
           <Loading />
         ) : !open.data?.length ? (
-          <Empty title="No listing is open">Propose one to add a market. It deploys if nobody disputes it within 48 hours.</Empty>
+          <Empty title="No listing is open">Propose one to add a market. It deploys if nobody disputes it within {listingWindow ?? "UMA's dispute window"}.</Empty>
         ) : (
           <div className="table-wrap">
             <table className="rtable">

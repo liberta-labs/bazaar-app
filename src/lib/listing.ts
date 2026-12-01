@@ -5,6 +5,7 @@
  * 24/7 flag does not match what Pyth publishes is likely to be disputed, and the bond lost.
  */
 import { ProClient, PYTH_PRO, type ProSymbol, fromUsdcUnits, listings, toUsdcUnitsCeil, uma } from "@liberta-labs/bazaar-sdk";
+import { PRICE_SERVICE_URL } from "../config/env";
 
 /**
  * What stops a proposal the wallet can't pay for: the listing pulls the whole `total` (bond plus seed,
@@ -19,6 +20,38 @@ export function listingShortfall(walletUsdc: bigint | null | undefined, total: b
 /** A client for the registry alone: no price endpoint, so it needs no Pyth key. */
 export function registryClient(): ProClient {
   return new ProClient({ symbolsUrl: PYTH_PRO.symbolsUrl, restUrl: PYTH_PRO.symbolsUrl, streamUrls: [] });
+}
+
+let pricedFeeds: Promise<ReadonlySet<string>> | null = null;
+
+/**
+ * The feeds the deployment's price service serves, as lowercase feed IDs, read once per page load; null
+ * where prices come from Pyth itself. A pair is only ever priced from the service its verifier trusts,
+ * so a market on any other feed would never get a price: these are the only feeds a listing may name.
+ * Names, descriptions and trading hours still come from Pyth's registry, which the listing claim cites.
+ */
+export function loadPricedFeeds(): Promise<ReadonlySet<string> | null> {
+  if (PRICE_SERVICE_URL === null) return Promise.resolve(null);
+  pricedFeeds ??= new ProClient({ symbolsUrl: PRICE_SERVICE_URL, restUrl: PRICE_SERVICE_URL, streamUrls: [] })
+    .symbols()
+    .then(
+      (list) => new Set(list.map((s) => s.feedId.toLowerCase())),
+      (e: unknown) => {
+        pricedFeeds = null;
+        throw e;
+      },
+    );
+  return pricedFeeds;
+}
+
+/** The price service's host, for messages: "bazaar-price-signer.fly.dev". */
+export function priceServiceHost(): string | null {
+  if (PRICE_SERVICE_URL === null) return null;
+  try {
+    return new URL(PRICE_SERVICE_URL).host;
+  } catch {
+    return PRICE_SERVICE_URL;
+  }
 }
 
 /**
