@@ -124,7 +124,15 @@ export function CollateralPanel({
       <label className="field">
         Amount (USDC)
         <div className="input-wrap">
-          <input className="num" inputMode="decimal" placeholder="0.00" value={text} onChange={(e) => setText(e.target.value)} />
+          <input
+            className="num"
+            inputMode="decimal"
+            placeholder="0.00"
+            value={text}
+            onChange={(e) => {
+              if (/^[\d,]*(?:\.[\d]*)?$/.test(e.target.value)) setText(e.target.value);
+            }}
+          />
           <span className="suffix">USDC</span>
         </div>
       </label>
