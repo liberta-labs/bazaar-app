@@ -450,7 +450,7 @@ function AccountActivity({ readBz, user }: { readBz: Bazaar; user: Address }) {
 }
 
 /** The contract calls changing an order "amending"; the app calls it editing. */
-const ORDER_ACTION_TEXT: Record<string, string> = { Amended: "Edited", AmendSkipped: "Edit skipped" };
+const ORDER_ACTION_TEXT: Record<string, string> = { Amended: "Edited", AmendSkipped: "Edit skipped", CancelSkipped: "Cancel skipped" };
 const EDIT_SKIP_TEXT: Record<string, string> = {
   Inactive: "The order was no longer in the book.",
   Expired: "The order had expired.",
@@ -458,6 +458,18 @@ const EDIT_SKIP_TEXT: Record<string, string> = {
   BelowMinimum: "What it left to fill was below the minimum order.",
   WouldCross: "The new price would have crossed the book.",
 };
+const CANCEL_SKIP_TEXT: Record<string, string> = {
+  Inactive: "The order had already filled or been canceled.",
+  Expired: "The order had already expired.",
+};
+
+/** Why an order event happened, for the events that carry a reason. */
+function orderEventReason(r: history.OrderEvent): string {
+  if (r.action === "Canceled") return history.CANCEL_REASON_TEXT[r.cancelReason];
+  if (r.amendSkipReason) return EDIT_SKIP_TEXT[r.amendSkipReason] ?? r.amendSkipReason;
+  if (r.cancelSkipReason) return CANCEL_SKIP_TEXT[r.cancelSkipReason] ?? r.cancelSkipReason;
+  return "";
+}
 
 function OrderActivity({ readBz, user }: { readBz: Bazaar; user: Address }) {
   const { historyVersion } = useLiveAccount();
@@ -477,12 +489,8 @@ function OrderActivity({ readBz, user }: { readBz: Bazaar; user: Address }) {
         {
           header: "Why",
           csvHeader: "reason",
-          cell: (r) => (
-            <span className="small">
-              {r.action === "Canceled" ? history.CANCEL_REASON_TEXT[r.cancelReason] : r.amendSkipReason ? (EDIT_SKIP_TEXT[r.amendSkipReason] ?? r.amendSkipReason) : ""}
-            </span>
-          ),
-          csv: (r) => (r.action === "Canceled" ? history.CANCEL_REASON_TEXT[r.cancelReason] : (r.amendSkipReason ?? "")),
+          cell: (r) => <span className="small">{orderEventReason(r)}</span>,
+          csv: (r) => (r.action === "Canceled" ? history.CANCEL_REASON_TEXT[r.cancelReason] : (r.amendSkipReason ?? r.cancelSkipReason ?? "")),
         },
         sizeColumn(),
         { header: "Price", csvHeader: "limit_price", num: true, cell: (r) => (r.limitPrice > 0n ? price(r.limitPrice) : "–"), csv: (r) => formatUnits18(r.limitPrice) },
