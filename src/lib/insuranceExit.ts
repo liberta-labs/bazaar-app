@@ -3,6 +3,7 @@
  * collect), which of them a withdrawal is at, and when one needs the insurer now.
  */
 import type { insurance } from "@liberta-labs/bazaar-sdk";
+import { parseInput } from "./format";
 
 export const EXIT_STEPS = ["Request", "Cool down", "Lock", "Collect"] as const;
 
@@ -35,4 +36,9 @@ export function exitStage(plan: Plan): number | null {
 /** Steps with a call to make now inside a closing window, or a window that closed: shown without a click. */
 export function exitDue(step: insurance.InsuranceExitStep): boolean {
   return step === "lock" || step === "claim" || step === "redeem" || step === "expired";
+}
+
+/** An empty request means all free shares; invalid nonempty text must not. */
+export function requestSharesFromInput(text: string, free: bigint): bigint | null {
+  return text.trim() === "" ? free : parseInput(text);
 }

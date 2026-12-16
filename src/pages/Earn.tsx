@@ -8,7 +8,7 @@ import { StarButton } from "../components/StarButton";
 import { ActionButton, Empty, Loading, Pnl, StatusBadge, Term, Tip, useAsync } from "../components/ui";
 import { explain } from "../lib/errors";
 import { amount, dateTime, parseInput, pct, relative, shortDate, signedPct, signedUsd, toInput, usd } from "../lib/format";
-import { EXIT_STEPS, exitDue, exitStage } from "../lib/insuranceExit";
+import { EXIT_STEPS, exitDue, exitStage, requestSharesFromInput } from "../lib/insuranceExit";
 import { lastOpenStretch, marketWeek } from "../lib/hours";
 import {
   RECENT_OPEN_MINUTES,
@@ -283,7 +283,7 @@ function HoldingDetail({ m, p, d, onChanged }: { m: markets.MarketInfo; p: histo
   const gain = d.value + p.withdrawn - p.deposited;
   const busy = tx.busy(m.address);
   const free = plan.shares - plan.lockedForVoting;
-  const reqShares = parseInput(reqText) ?? free;
+  const reqShares = requestSharesFromInput(reqText, free);
 
   let action: ReactNode = null;
   if (plan.nextAction === "requestInsuranceWithdrawal" && plan.step !== "blocked") {
@@ -292,8 +292,9 @@ function HoldingDetail({ m, p, d, onChanged }: { m: markets.MarketInfo; p: histo
         <input className="num" style={{ width: 130 }} placeholder={amount(free, 4)} value={reqText} onChange={(e) => setReqText(e.target.value)} aria-label="Shares to withdraw" />
         <ActionButton
           className="small"
-          disabledReason={busy ? "Your last request on this market is still landing." : reqShares <= 0n || reqShares > free ? `You can request up to ${amount(free, 6)} shares.` : null}
-          onClick={() =>
+          disabledReason={busy ? "Your last request on this market is still landing." : reqShares === null ? "Enter a valid share amount." : reqShares <= 0n || reqShares > free ? `You can request up to ${amount(free, 6)} shares.` : null}
+          onClick={() => {
+            if (reqShares === null) return;
             void tx.run({
               title: "Request insurance withdrawal",
               summary: [
@@ -303,8 +304,8 @@ function HoldingDetail({ m, p, d, onChanged }: { m: markets.MarketInfo; p: histo
               pair: m.address,
               parts: [forAccount(insuranceRequestPart(m.address, reqShares), w.canSign)],
               onDone: onChanged,
-            })
-          }
+            });
+          }}
         >
           Request withdrawal
         </ActionButton>
