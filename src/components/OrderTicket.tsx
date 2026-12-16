@@ -141,8 +141,8 @@ export function OrderTicket({
   useEffect(() => setLev10((l) => Math.min(l, maxLev10)), [maxLev10]);
 
   // The account's order slots and position, for the caps and the TP/SL rules.
+  useEffect(() => setOrderState(undefined), [readBz, w.address, market.address]);
   useEffect(() => {
-    setOrderState(undefined);
     if (!readBz || !w.address) return;
     let active = true;
     readBz.orders.readOrderState(market.address, w.address).then(
@@ -417,10 +417,12 @@ export function OrderTicket({
   const sl = attach && canAttach ? parseInput(slText) : null;
   const attachErr = (() => {
     if (!attach || !canAttach || !refPrice) return null;
+    if (tpText.trim() && (tp === null || tp <= 0n)) return "Enter a valid take-profit price.";
+    if (slText.trim() && (sl === null || sl <= 0n)) return "Enter a valid stop-loss price.";
     if (tp === null && sl === null) return "Enter a take-profit price, a stop-loss price, or both.";
     if (tp !== null && (isLong ? tp <= refPrice : tp >= refPrice)) return `A take-profit on a ${isLong ? "long" : "short"} goes ${isLong ? "above" : "below"} the price (${fmtPrice(refPrice)}).`;
     if (sl !== null && (isLong ? sl >= refPrice : sl <= refPrice)) return `A stop-loss on a ${isLong ? "long" : "short"} goes ${isLong ? "below" : "above"} the price (${fmtPrice(refPrice)}).`;
-    return size === null ? null : attachedProtectionSlotProblem(orderState, isLong, size, tp !== null, sl !== null, order?.tif === orders.TimeInForce.FOK);
+    return size === null || !w.address ? null : attachedProtectionSlotProblem(orderState, isLong, size, tp !== null, sl !== null);
   })();
 
   // The app caps slippage below the protocol's 10%: a market order that may fill 5% away is already
@@ -480,7 +482,7 @@ export function OrderTicket({
         return;
       }
       setOrderState(latest);
-      if (attachedProtectionSlotProblem(latest, isLong, order.size, tp !== null, sl !== null, order.tif === orders.TimeInForce.FOK)) return;
+      if (attachedProtectionSlotProblem(latest, isLong, order.size, tp !== null, sl !== null)) return;
     }
     const protect = (type: OrderType, trigger: bigint): orders.OrderInput => ({
       orderType: type,

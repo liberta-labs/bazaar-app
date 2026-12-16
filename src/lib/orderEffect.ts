@@ -27,14 +27,13 @@ export function attachedProtectionSlotProblem(
   size: bigint,
   takeProfit: boolean,
   stopLoss: boolean,
-  allOrNothing: boolean,
 ): string | null {
   if (!takeProfit && !stopLoss) return null;
   if (account === undefined) return "Checking existing take-profit and stop-loss orders…";
   if (account === null) return "Could not check existing take-profit and stop-loss orders. Try again shortly.";
-  // A FOK flip either clears the old slots on a full fill or reverts. A normal market order
-  // may only partly fill, leaving the old position and its protective slots in place.
-  if (allOrNothing && orderEffect(isLong, size, account.position) === "flip") return null;
+  // A completed flip clears both slots. If the trade only reduces the old side, its proposed
+  // attachments face the wrong direction regardless of whether the old slots are occupied.
+  if (orderEffect(isLong, size, account.position) === "flip") return null;
   if (takeProfit && account.takeProfitOrderId !== 0n) return "A take-profit order already exists on this position. Cancel it before attaching another.";
   if (stopLoss && account.stopLossOrderId !== 0n) return "A stop-loss order already exists on this position. Cancel it before attaching another.";
   return null;

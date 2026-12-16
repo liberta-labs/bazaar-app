@@ -66,50 +66,50 @@ describe("attached protection slots", () => {
     expect(orderEffect(true, e18, held.position)).toBe("open");
     expect(() => orders.buildOrderSpec({ orderType: OrderType.Market, isLong: true, size: e18, maxSlippageBp: 100n }, ZERO_ADDRESS, { account: held, price: 100n * e18 })).not.toThrow();
     expect(() => orders.buildOrderSpec(tp, ZERO_ADDRESS, { account: held })).toThrow(/already has a take-profit/);
-    expect(attachedProtectionSlotProblem(held, true, e18, true, false, false)).toMatch(/take-profit.*cancel/i);
+    expect(attachedProtectionSlotProblem(held, true, e18, true, false)).toMatch(/take-profit.*cancel/i);
   });
 
   it("allows the same increase when the requested slots are empty", () => {
     const held = account();
     expect(() => orders.buildOrderSpec(tp, ZERO_ADDRESS, { account: held })).not.toThrow();
-    expect(attachedProtectionSlotProblem(held, true, e18, true, true, false)).toBeNull();
+    expect(attachedProtectionSlotProblem(held, true, e18, true, true)).toBeNull();
   });
 
   it("checks only requested slots, including stop-loss", () => {
     const held = account(7n, 8n);
     const sl = { ...tp, orderType: OrderType.StopLoss, triggerPrice: 90n * e18 };
     expect(() => orders.buildOrderSpec(sl, ZERO_ADDRESS, { account: held })).toThrow(/already has a stop-loss/);
-    expect(attachedProtectionSlotProblem(held, true, e18, false, true, false)).toMatch(/stop-loss.*cancel/i);
-    expect(attachedProtectionSlotProblem(account(7n), true, e18, false, true, false)).toBeNull();
-    expect(attachedProtectionSlotProblem(held, true, e18, false, false, false)).toBeNull();
+    expect(attachedProtectionSlotProblem(held, true, e18, false, true)).toMatch(/stop-loss.*cancel/i);
+    expect(attachedProtectionSlotProblem(account(7n), true, e18, false, true)).toBeNull();
+    expect(attachedProtectionSlotProblem(held, true, e18, false, false)).toBeNull();
   });
 
   it("re-evaluates the pure slot rule against a newer account snapshot", () => {
-    expect(attachedProtectionSlotProblem(account(), true, e18, true, false, false)).toBeNull();
-    expect(attachedProtectionSlotProblem(account(7n), true, e18, true, false, false)).toMatch(/take-profit.*cancel/i);
+    expect(attachedProtectionSlotProblem(account(), true, e18, true, false)).toBeNull();
+    expect(attachedProtectionSlotProblem(account(7n), true, e18, true, false)).toMatch(/take-profit.*cancel/i);
   });
 
-  it("blocks a normal flip when a requested slot is occupied", () => {
+  it("allows a normal flip with occupied slots because a completed flip clears them", () => {
     const held = account(7n, 8n);
     expect(orderEffect(false, 3n * e18, held.position)).toBe("flip");
-    expect(attachedProtectionSlotProblem(held, false, 3n * e18, true, false, false)).toMatch(/take-profit.*cancel/i);
-    expect(attachedProtectionSlotProblem(held, false, 3n * e18, false, true, false)).toMatch(/stop-loss.*cancel/i);
+    expect(attachedProtectionSlotProblem(held, false, 3n * e18, true, false)).toBeNull();
+    expect(attachedProtectionSlotProblem(held, false, 3n * e18, false, true)).toBeNull();
     const shortHeld = { ...held, position: { isLong: false, size: 2n * e18 } };
-    expect(attachedProtectionSlotProblem(shortHeld, true, 3n * e18, true, true, false)).toMatch(/take-profit.*cancel/i);
+    expect(attachedProtectionSlotProblem(shortHeld, true, 3n * e18, true, true)).toBeNull();
   });
 
-  it("allows a FOK flip or an empty-slot normal flip", () => {
+  it("allows a FOK flip or an empty-slot trade", () => {
     const held = account(7n, 8n);
     expect(() => orders.buildOrderSpec({ orderType: OrderType.Market, isLong: false, size: 3n * e18, maxSlippageBp: 100n, tif: orders.TimeInForce.FOK }, ZERO_ADDRESS, { account: held, price: 100n * e18 })).not.toThrow();
-    expect(attachedProtectionSlotProblem(held, false, 3n * e18, true, true, true)).toBeNull();
-    expect(attachedProtectionSlotProblem(account(), false, 3n * e18, true, true, false)).toBeNull();
+    expect(attachedProtectionSlotProblem(held, false, 3n * e18, true, true)).toBeNull();
+    expect(attachedProtectionSlotProblem(account(), false, 3n * e18, true, true)).toBeNull();
     // The ticket does not offer attachments for a close, so it needs no slot exception here.
-    expect(attachedProtectionSlotProblem(held, false, 2n * e18, true, false, true)).toMatch(/take-profit.*cancel/i);
+    expect(attachedProtectionSlotProblem(held, false, 2n * e18, true, false)).toMatch(/take-profit.*cancel/i);
   });
 
   it("does not treat an unavailable order-state read as an empty slot", () => {
-    expect(attachedProtectionSlotProblem(undefined, true, e18, true, false, false)).toMatch(/checking/i);
-    expect(attachedProtectionSlotProblem(null, true, e18, true, false, false)).toMatch(/could not check/i);
-    expect(attachedProtectionSlotProblem(undefined, true, e18, false, false, false)).toBeNull();
+    expect(attachedProtectionSlotProblem(undefined, true, e18, true, false)).toMatch(/checking/i);
+    expect(attachedProtectionSlotProblem(null, true, e18, true, false)).toMatch(/could not check/i);
+    expect(attachedProtectionSlotProblem(undefined, true, e18, false, false)).toBeNull();
   });
 });

@@ -47,6 +47,33 @@ test("a market page shows its header, chart, order book and order ticket", async
   await expect(ticket.getByRole("button", { name: "Connect to trade" })).toBeVisible();
 });
 
+test("attached protection shows invalid prices without a wallet or an order-state warning", async ({ page }) => {
+  await page.goto("./");
+  const address = await firstMarketAddress(page);
+  await page.goto(`./#/market/${address}`);
+  const oracle = page.locator(".market-bar .bar-stat").filter({ hasText: "Oracle" }).locator(".mono");
+  await expect(oracle).toContainText("$", { timeout: DATA_TIMEOUT });
+
+  const ticket = page.locator(".t-side section.panel").first();
+  await ticket.getByRole("textbox", { name: "Amount" }).fill("100");
+  await ticket.getByRole("checkbox", { name: "Take profit / Stop loss" }).check();
+  const tp = ticket.getByRole("textbox", { name: "Take-profit price" });
+  const sl = ticket.getByRole("textbox", { name: "Stop-loss price" });
+  await tp.fill("999999999999999999");
+  await expect(ticket.getByText("Checking existing take-profit and stop-loss orders…")).toHaveCount(0);
+
+  await sl.fill("90k");
+  await expect(ticket.getByText("Enter a valid stop-loss price.")).toBeVisible();
+  await sl.fill("0");
+  await expect(ticket.getByText("Enter a valid stop-loss price.")).toBeVisible();
+  await sl.fill("-1");
+  await expect(ticket.getByText("Enter a valid stop-loss price.")).toBeVisible();
+
+  await sl.fill("0.000000000000000001");
+  await tp.fill("90k");
+  await expect(ticket.getByText("Enter a valid take-profit price.")).toBeVisible();
+});
+
 test("the portfolio asks for a wallet", async ({ page }) => {
   await page.goto("./#/portfolio");
   const prompt = page.locator(".empty").filter({ hasText: "Connect to see your portfolio" });
