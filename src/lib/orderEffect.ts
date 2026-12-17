@@ -20,6 +20,25 @@ export function orderEffect(isLong: boolean, size: bigint | null, held: { readon
   return "flip";
 }
 
+/** An occupied protective slot that the proposed trade would leave in place. */
+export function attachedProtectionSlotProblem(
+  account: orders.AccountOrderState | null | undefined,
+  isLong: boolean,
+  size: bigint,
+  takeProfit: boolean,
+  stopLoss: boolean,
+): string | null {
+  if (!takeProfit && !stopLoss) return null;
+  if (account === undefined) return "Checking existing take-profit and stop-loss orders…";
+  if (account === null) return "Could not check existing take-profit and stop-loss orders. Try again shortly.";
+  // A completed flip clears both slots. If the trade only reduces the old side, its proposed
+  // attachments face the wrong direction regardless of whether the old slots are occupied.
+  if (orderEffect(isLong, size, account.position) === "flip") return null;
+  if (takeProfit && account.takeProfitOrderId !== 0n) return "A take-profit order already exists on this position. Cancel it before attaching another.";
+  if (stopLoss && account.stopLossOrderId !== 0n) return "A stop-loss order already exists on this position. Cancel it before attaching another.";
+  return null;
+}
+
 /** The button's words: "Long BTC", "Sell BTC", "Close long", "Flip to short". */
 export function effectLabel(effect: OrderEffect, isLong: boolean, base: string): string {
   switch (effect) {

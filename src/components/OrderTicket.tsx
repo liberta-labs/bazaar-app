@@ -30,7 +30,7 @@ import { amount, ceilDiv, leverage as fmtLev, parseInput, price as fmtPrice, pri
 import { depositPart, orderPart } from "../lib/jobs";
 import { GATE_ROOM_BP, MAX_ROOM_BP, maxGateSize, maxOrderSize, orderLev10, takerFeeEbp } from "../lib/maxOrder";
 import { openInterestNotional } from "../lib/openInterest";
-import { effectLabel, orderEffect } from "../lib/orderEffect";
+import { attachedProtectionSlotProblem, effectLabel, orderEffect } from "../lib/orderEffect";
 import { type FarSide, unfilledText } from "../lib/unfilled";
 import { CONTRACT_WALLET_REASON } from "../lib/wallet";
 import { useBoard, useRead, useWallet } from "../state/connection";
@@ -122,7 +122,7 @@ export function OrderTicket({
   const [closeAll, setCloseAll] = useState(true);
   /** The deposit window, opened by the button while the market holds none of the user's collateral. */
   const [depositing, setDepositing] = useState(false);
-  const [orderState, setOrderState] = useState<orders.AccountOrderState | undefined>(undefined);
+  const [orderState, setOrderState] = useState<orders.AccountOrderState | null | undefined>(undefined);
   const [preview, setPreview] = useState<previewsNs.OrderPreviewResult | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -141,10 +141,15 @@ export function OrderTicket({
   useEffect(() => setLev10((l) => Math.min(l, maxLev10)), [maxLev10]);
 
   // The account's order slots and position, for the caps and the TP/SL rules.
+  useEffect(() => setOrderState(undefined), [readBz, w.address, market.address]);
   useEffect(() => {
-    setOrderState(undefined);
     if (!readBz || !w.address) return;
-    readBz.orders.readOrderState(market.address, w.address).then(setOrderState, () => setOrderState(undefined));
+    let active = true;
+    readBz.orders.readOrderState(market.address, w.address).then(
+      (state) => { if (active) setOrderState(state); },
+      () => { if (active) setOrderState(null); },
+    );
+    return () => { active = false; };
   }, [readBz, w.address, market.address, acct?.block]);
 
   const isLong = side === "buy";
@@ -212,7 +217,7 @@ export function OrderTicket({
       orders.buildOrderSpec(
         rests && currentBlock !== undefined ? { ...order, expirationBlock: currentBlock + orders.blocksIn(expiry) } : order,
         ZERO_ADDRESS,
-        { currentBlock, price: refPrice ?? undefined, account: orderState },
+        { currentBlock, price: refPrice ?? undefined, account: orderState ?? undefined },
       );
       return null;
     } catch (e) {
@@ -412,10 +417,12 @@ export function OrderTicket({
   const sl = attach && canAttach ? parseInput(slText) : null;
   const attachErr = (() => {
     if (!attach || !canAttach || !refPrice) return null;
+    if (tpText.trim() && (tp === null || tp <= 0n)) return "Enter a valid take-profit price.";
+    if (slText.trim() && (sl === null || sl <= 0n)) return "Enter a valid stop-loss price.";
     if (tp === null && sl === null) return "Enter a take-profit price, a stop-loss price, or both.";
     if (tp !== null && (isLong ? tp <= refPrice : tp >= refPrice)) return `A take-profit on a ${isLong ? "long" : "short"} goes ${isLong ? "above" : "below"} the price (${fmtPrice(refPrice)}).`;
     if (sl !== null && (isLong ? sl >= refPrice : sl <= refPrice)) return `A stop-loss on a ${isLong ? "long" : "short"} goes ${isLong ? "below" : "above"} the price (${fmtPrice(refPrice)}).`;
-    return null;
+    return size === null || !w.address ? null : attachedProtectionSlotProblem(orderState, isLong, size, tp !== null, sl !== null);
   })();
 
   // The app caps slippage below the protocol's 10%: a market order that may fill 5% away is already
@@ -461,9 +468,22 @@ export function OrderTicket({
   const sizeText = size === orders.CLOSE_POSITION ? "the whole position" : size !== null ? `${amount(size, 6)} ${base}` : "";
   const title = isTpSl ? (kind === "takeProfit" ? "Take profit" : "Stop loss") : `${sideWord} ${market.label}`;
 
-  const submit = () => {
+  const submit = async () => {
     if (!w.address) return w.openConnect();
-    if (!order || !preview || !readBz) return;
+    if (!order || !preview || !readBz || attachErr) return;
+    if (attach && canAttach) {
+      // The account read used while editing may be stale by the time the user confirms the trade.
+      // Check again before tx.run starts even the optional deposit step.
+      let latest: orders.AccountOrderState;
+      try {
+        latest = await readBz.orders.readOrderState(market.address, w.address);
+      } catch {
+        setOrderState(null);
+        return;
+      }
+      setOrderState(latest);
+      if (attachedProtectionSlotProblem(latest, isLong, order.size, tp !== null, sl !== null)) return;
+    }
     const protect = (type: OrderType, trigger: bigint): orders.OrderInput => ({
       orderType: type,
       isLong: !isLong,
