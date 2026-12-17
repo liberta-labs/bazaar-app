@@ -123,6 +123,8 @@ export function OrderTicket({
   /** The deposit window, opened by the button while the market holds none of the user's collateral. */
   const [depositing, setDepositing] = useState(false);
   const [orderState, setOrderState] = useState<orders.AccountOrderState | null | undefined>(undefined);
+  /** True from the click until the account is read again, before the confirmation opens. */
+  const [rechecking, setRechecking] = useState(false);
   const [preview, setPreview] = useState<previewsNs.OrderPreviewResult | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -457,6 +459,7 @@ export function OrderTicket({
   else if (walletShort) disabled = `This needs ${usd(deposit)} more collateral and your wallet holds ${usd(walletUsdc!)}.`;
   else if (isTpSl && !hasPosition) disabled = "Take-profit and stop-loss need an open position on this market.";
   else if (attachErr) disabled = attachErr;
+  else if (rechecking) disabled = "Checking existing take-profit and stop-loss orders…";
 
   // No collateral on this market yet and no amount typed: the button opens the same deposit window as
   // the account card's Deposit. Once an amount is typed, the order button deposits what it needs itself.
@@ -475,11 +478,14 @@ export function OrderTicket({
       // The account read used while editing may be stale by the time the user confirms the trade.
       // Check again before tx.run starts even the optional deposit step.
       let latest: orders.AccountOrderState;
+      setRechecking(true);
       try {
         latest = await readBz.orders.readOrderState(market.address, w.address);
       } catch {
         setOrderState(null);
         return;
+      } finally {
+        setRechecking(false);
       }
       setOrderState(latest);
       if (attachedProtectionSlotProblem(latest, isLong, order.size, tp !== null, sl !== null)) return;
